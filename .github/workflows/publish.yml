@@ -1,0 +1,75 @@
+name: Publish QuotaBar
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [QuotaBar.patch]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Import the verified initial source tree
+        if: hashFiles('QuotaBar.patch') != ''
+        run: |
+          echo '845c2e06d962c15764309a6fb17d9586c70fead89cbf8229c12f0647b19b341f  QuotaBar.patch' | shasum -a 256 -c -
+          git apply --index QuotaBar.patch
+          git rm QuotaBar.patch
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Import QuotaBar sources, build scripts, tests and documentation'
+          git push origin HEAD:main
+
+      - name: Test and package both architectures
+        run: bash Scripts/package.sh
+
+      - name: Render previews with synthetic data
+        run: |
+          bash Scripts/preview.sh
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Docs/*.png
+          if ! git diff --cached --quiet; then
+            git commit -m 'Update bilingual previews from the demo report'
+            git push origin HEAD:main
+          fi
+
+      - name: Create release with checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)
+          tag="v$version"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release $tag already exists. Skipping."
+            exit 0
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<'EOF'
+          ## QuotaBar for macOS
+
+          下载 **QuotaBar-macOS.zip**，解压后将应用拖到“应用程序”。在本机的 Codex 中登录 ChatGPT 账号，悬停菜单栏图标即可查看剩余额度和重置时间。
+
+          - macOS 13+，Apple 芯片和 Intel 双架构
+          - 5 小时和每周额度、倒计时、用量节奏与可选提醒
+          - 中英文界面，支持深色模式
+          - 使用本地临时签名，未经 Apple 公证。若系统拦截，可按 README 从源码编译。
+
+          Download the universal ZIP for macOS 13+. Sign in through Codex and hover over the menu bar icon. The app is ad hoc signed and has no Apple notarization. Source build instructions are in the README.
+
+          ### SHA-256
+          EOF
+          sed 's/^/    /' dist/SHA256SUMS.txt >> "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" --target "$(git rev-parse HEAD)" --title "QuotaBar $version" \
+            --notes-file "$RUNNER_TEMP/notes.md" dist/QuotaBar-macOS.zip dist/SHA256SUMS.txt
