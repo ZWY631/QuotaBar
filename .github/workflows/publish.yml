@@ -2,9 +2,6 @@ name: Publish QuotaBar
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/publish.yml']
 
 permissions:
   contents: write
@@ -14,38 +11,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  source:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Import the verified initial source tree
-        if: hashFiles('QuotaBar.patch') != ''
-        run: |
-          echo '845c2e06d962c15764309a6fb17d9586c70fead89cbf8229c12f0647b19b341f  QuotaBar.patch' | sha256sum -c -
-          git apply --index QuotaBar.patch
-          git rm QuotaBar.patch
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'Import QuotaBar sources, build scripts, tests and documentation'
-          git push origin HEAD:main
-
   release:
-    needs: source
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: main
 
       - name: Test and package both architectures
         run: bash Scripts/package.sh
 
       - name: Render previews with synthetic data
-        continue-on-error: true
         run: |
           bash Scripts/preview.sh
           git config user.name 'github-actions[bot]'
